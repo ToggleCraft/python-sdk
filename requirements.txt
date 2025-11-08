@@ -1,0 +1,6 @@
+# Core dependencies
+requests>=2.31.0
+sseclient-py>=1.8.0
+
+# Optional dependencies
+# redis>=5.0.0  # Uncomment for Redis cache support
