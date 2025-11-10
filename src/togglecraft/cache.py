@@ -102,6 +102,7 @@ class Cache:
 
         # Start cleanup thread
         self._should_cleanup = True
+        self._cleanup_event = threading.Event()
         self._cleanup_thread = threading.Thread(
             target=self._cleanup_loop,
             name='ToggleCraft-CacheCleanup',
@@ -229,7 +230,9 @@ class Cache:
     def destroy(self) -> None:
         """Clean up resources and stop background cleanup."""
         self._should_cleanup = False
-        if self._cleanup_thread.is_alive():
+        # Wake up the cleanup thread so it can exit
+        self._cleanup_event.set()
+        if self._cleanup_thread and self._cleanup_thread.is_alive():
             self._cleanup_thread.join(timeout=1)
         self.clear()
 
@@ -257,7 +260,12 @@ class Cache:
     def _cleanup_loop(self) -> None:
         """Background thread that cleans up expired entries."""
         while self._should_cleanup:
-            time.sleep(60)  # Run cleanup every minute
+            # Use event.wait() instead of time.sleep() for interruptible sleep
+            # This allows destroy() to wake us up immediately
+            self._cleanup_event.wait(timeout=60)
+            if not self._should_cleanup:
+                break
+            self._cleanup_event.clear()
             self._cleanup_expired()
 
     def _cleanup_expired(self) -> None:

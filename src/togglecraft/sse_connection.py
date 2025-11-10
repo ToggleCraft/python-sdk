@@ -319,7 +319,16 @@ class SSEConnection:
             return
 
         # CRITICAL: Check if SSE response is still active
-        if not self._sse_response or self._sse_response.raw.closed:
+        if not self._sse_response:
+            self._log('Skipping heartbeat - SSE stream not initialized')
+            return
+        
+        # Defensive check for raw attribute and closed state
+        if not hasattr(self._sse_response, 'raw'):
+            self._log('Skipping heartbeat - SSE response malformed')
+            return
+        
+        if getattr(self._sse_response.raw, 'closed', True):
             self._log('Skipping heartbeat - SSE stream is closed')
             return
 

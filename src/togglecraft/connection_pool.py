@@ -1,5 +1,6 @@
 """Connection pool manager for SSE connections."""
 
+import hashlib
 import logging
 import threading
 from typing import Any, Dict, List, Optional
@@ -69,7 +70,7 @@ class ConnectionPool:
             config: Client configuration
 
         Returns:
-            Pool key string
+            Pool key string (safe for logging - SDK key is hashed)
         """
         # Allow custom pool key for advanced users
         if 'connection_pool_key' in config:
@@ -78,7 +79,11 @@ class ConnectionPool:
         # Generate key from connection parameters
         url = config.get('url', 'https://sse.togglecraft.io')
         sdk_key = config['sdk_key']
-        return f"{url}:{sdk_key}"
+        
+        # Hash SDK key to prevent leakage in logs
+        sdk_key_hash = hashlib.sha256(sdk_key.encode()).hexdigest()[:10]
+        
+        return f"{url}:{sdk_key_hash}"
 
     @classmethod
     def get_stats(cls) -> Dict[str, Any]:

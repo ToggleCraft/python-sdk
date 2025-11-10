@@ -160,7 +160,7 @@ class SharedSSEConnection:
 
     def is_connected(self) -> bool:
         """Check if connected."""
-        return self.connection and self.connection.is_connected()
+        return bool(self.connection and self.connection.is_connected())
 
     def get_client_count(self) -> int:
         """Get the number of connected clients."""

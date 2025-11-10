@@ -559,12 +559,19 @@ class ToggleCraftClient:
         is_initial = self._current_version is None
         jitter_ms = 0 if is_initial else generate_jitter(self.config['fetch_jitter'])
 
-        if jitter_ms > 0:
-            self._log(f'Applying {jitter_ms}ms jitter before fetching')
-            time.sleep(jitter_ms / 1000.0)
+        # Offload fetch to background thread to avoid blocking SSE event loop
+        def background_fetch():
+            if jitter_ms > 0:
+                self._log(f'Applying {jitter_ms}ms jitter before fetching')
+                time.sleep(jitter_ms / 1000.0)
+            self._fetch_flags_via_http(version)
 
-        # Fetch new version via HTTP
-        self._fetch_flags_via_http(version)
+        fetch_thread = threading.Thread(
+            target=background_fetch,
+            name=f'ToggleCraft-FetchV{version}',
+            daemon=True
+        )
+        fetch_thread.start()
 
     def _fetch_flags_via_http(self, version: int) -> None:
         """Fetch flags via HTTP using versioned URL."""
