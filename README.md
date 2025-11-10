@@ -6,7 +6,7 @@ A lightweight, real-time feature flag SDK for Python applications. Thread-safe, 
 
 - 🚀 **Real-time Updates** - Instant flag changes via Server-Sent Events
 - 🧵 **Thread-Safe** - Built for multi-threaded environments (Gunicorn, Celery, etc.)
-- 💾 **Smart Caching** - Works offline with memory or Redis support
+- 💾 **Smart Caching** - Works offline with in-memory caching
 - 🔒 **Production Ready** - Comprehensive test coverage and battle-tested
 - 🌐 **Universal** - Works with Django, Flask, FastAPI, and standalone Python
 - ♻️ **Auto-reconnection** - Resilient connection handling with exponential backoff
@@ -15,9 +15,6 @@ A lightweight, real-time feature flag SDK for Python applications. Thread-safe, 
 
 ```bash
 pip install togglecraft
-
-# Or with Redis support
-pip install togglecraft[redis]
 ```
 
 ## Quick Start
@@ -98,8 +95,7 @@ client = ToggleCraftClient(
 
     # Optional - Common settings
     enable_cache=True,
-    cache_adapter='memory',  # 'memory' or 'redis'
-    cache_ttl=300,           # seconds
+    cache_ttl=300,  # seconds
     debug=False
 )
 ```
@@ -288,9 +284,7 @@ client = ToggleCraftClient(
 
     # Caching
     enable_cache=True,
-    cache_adapter='memory',  # 'memory' or 'redis'
-    cache_ttl=300,           # seconds
-    redis_client=None,       # Required if cache_adapter='redis'
+    cache_ttl=300,  # seconds
 
     # Rollout Stages
     enable_rollout_stage_polling=True,
@@ -302,21 +296,6 @@ client = ToggleCraftClient(
     # Logging
     debug=False,
     logger=None  # Optional logging.Logger instance
-)
-```
-
-### Redis Cache Adapter
-
-```python
-import redis
-from togglecraft import ToggleCraftClient
-
-redis_client = redis.Redis(host='localhost', port=6379, db=0)
-
-client = ToggleCraftClient(
-    sdk_key='your-sdk-key',
-    cache_adapter='redis',
-    redis_client=redis_client
 )
 ```
 

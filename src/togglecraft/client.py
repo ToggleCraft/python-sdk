@@ -1,5 +1,7 @@
 """Main ToggleCraft client class."""
 
+import logging
+import re
 import threading
 import time
 from collections import defaultdict
@@ -39,7 +41,7 @@ class ToggleCraftClient:
             api_domain (str): API domain for HTTP requests (default: https://togglecraft.io)
             heartbeat_domain (str): Heartbeat endpoint domain (default: https://togglecraft.io)
             enable_cache (bool): Enable caching (default: True)
-            cache_adapter (str): Cache adapter type 'memory' or 'redis' (default: memory)
+            cache_adapter (str): Cache adapter type (only 'memory' is supported)
             cache_ttl (int): Cache TTL in seconds (default: 300)
             share_connection (bool): Share SSE connections (default: True)
             connection_pool_key (str): Custom pool key (optional)
@@ -76,20 +78,25 @@ class ToggleCraftClient:
             **config
         }
 
+        # Initialize logger
+        if self.config['logger']:
+            self.logger = self.config['logger']
+        else:
+            self.logger = logging.getLogger('togglecraft.client')
+        
+        # Set log level based on debug flag
+        if self.config['debug']:
+            self.logger.setLevel(logging.DEBUG)
+        else:
+            self.logger.setLevel(logging.INFO)
+
         # Initialize components
         self.evaluator = Evaluator()
 
         # Initialize cache
         self.cache: Optional[Cache] = None
         if self.config['enable_cache']:
-            cache_config = {
-                'adapter': self.config['cache_adapter'],
-                'ttl': self.config['cache_ttl']
-            }
-            if 'redis_client' in config:
-                cache_config['redis_client'] = config['redis_client']
-
-            self.cache = Cache(**cache_config)
+            self.cache = Cache(ttl=self.config['cache_ttl'])
 
         # Event listeners
         self._listeners: Dict[str, List[Callable]] = defaultdict(list)
@@ -102,6 +109,9 @@ class ToggleCraftClient:
         self._project_key: Optional[str] = None
         self._environment_key: Optional[str] = None
         self._fetch_in_progress = threading.Lock()
+        
+        # Thread safety for flag state (RLock allows recursive acquisition)
+        self._flags_lock = threading.RLock()
 
         # Rollout stage polling
         self._rollout_stage_percentages: Dict[str, int] = {}
@@ -150,7 +160,18 @@ class ToggleCraftClient:
         self._stop_rollout_stage_polling()
 
         if self.connection:
-            self.connection.disconnect()
+            # Check if using shared connection
+            if hasattr(self.connection, 'remove_client'):
+                # Shared connection - just remove this client
+                try:
+                    self.connection.remove_client(self)
+                    self._log('Removed from shared connection pool')
+                except Exception as e:
+                    self._log(f'Error removing client from pool: {e}')
+            else:
+                # Dedicated connection - safe to disconnect
+                self.connection.disconnect()
+                self._log('Disconnected dedicated connection')
 
         self._ready.clear()
 
@@ -407,6 +428,15 @@ class ToggleCraftClient:
             except Exception as e:
                 self._log(f'Error in {event} listener: {e}')
 
+    def close(self) -> None:
+        """
+        Close the client and clean up resources.
+        
+        Alias for destroy() that's more intuitive for users.
+        Can be called multiple times safely.
+        """
+        self.destroy()
+    
     def destroy(self) -> None:
         """Clean up resources and stop background tasks."""
         self._log('Destroying client instance')
@@ -432,15 +462,14 @@ class ToggleCraftClient:
         self.connection = None
         self._flags = {}
         self._ready.clear()
-
-    def __enter__(self):
-        """Support context manager (with statement)."""
-        self.connect()
+    
+    def __enter__(self) -> 'ToggleCraftClient':
+        """Context manager entry."""
         return self
-
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        """Support context manager (with statement)."""
-        self.destroy()
+    
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        """Context manager exit - ensures cleanup."""
+        self.close()
 
     # Internal methods
 
@@ -592,12 +621,15 @@ class ToggleCraftClient:
         """Process a full flags payload."""
         self._log('Processing flags payload')
 
-        self._flags = payload.get('flags', {})
-        self.evaluator.update_flags(self._flags)
+        with self._flags_lock:
+            self._flags = payload.get('flags', {})
+            
+            # Update version tracking
+            if 'version' in payload:
+                self._current_version = payload['version']
 
-        # Update version tracking
-        if 'version' in payload:
-            self._current_version = payload['version']
+        # Update evaluator (thread-safe internally)
+        self.evaluator.update_flags(self._flags)
 
         # Update cache
         if self.cache:
@@ -620,13 +652,14 @@ class ToggleCraftClient:
 
     def _initialize_rollout_stage_tracking(self) -> None:
         """Initialize tracking of current percentages for rollout stage detection."""
-        self._rollout_stage_percentages = {}
+        with self._flags_lock:
+            self._rollout_stage_percentages = {}
 
-        for flag_key, flag in self._flags.items():
-            if flag.get('type') == 'percentage' and flag.get('rollout_stages'):
-                self._rollout_stage_percentages[flag_key] = (
-                    self.evaluator.get_current_percentage_for_flag(flag)
-                )
+            for flag_key, flag in self._flags.items():
+                if flag.get('type') == 'percentage' and flag.get('rollout_stages'):
+                    self._rollout_stage_percentages[flag_key] = (
+                        self.evaluator.get_current_percentage_for_flag(flag)
+                    )
 
     def _start_rollout_stage_polling(self) -> None:
         """Start polling for rollout stage changes."""
@@ -636,6 +669,7 @@ class ToggleCraftClient:
         self._should_poll_rollout_stages = True
         self._rollout_stage_thread = threading.Thread(
             target=self._rollout_stage_polling_loop,
+            name='ToggleCraft-RolloutPolling',
             daemon=True
         )
         self._rollout_stage_thread.start()
@@ -661,27 +695,29 @@ class ToggleCraftClient:
         """Check if any rollout stages have transitioned."""
         changed_flags = []
 
-        for flag_key, flag in self._flags.items():
-            if flag.get('type') != 'percentage':
-                continue
-            if not flag.get('rollout_stages'):
-                continue
+        # Acquire lock for reading flags and rollout state
+        with self._flags_lock:
+            for flag_key, flag in self._flags.items():
+                if flag.get('type') != 'percentage':
+                    continue
+                if not flag.get('rollout_stages'):
+                    continue
 
-            old_percentage = self._rollout_stage_percentages.get(flag_key)
-            new_percentage = self.evaluator.get_current_percentage_for_flag(flag)
+                old_percentage = self._rollout_stage_percentages.get(flag_key)
+                new_percentage = self.evaluator.get_current_percentage_for_flag(flag)
 
-            if old_percentage != new_percentage:
-                self._rollout_stage_percentages[flag_key] = new_percentage
-                changed_flags.append({
-                    'key': flag_key,
-                    'old_percentage': old_percentage,
-                    'new_percentage': new_percentage
-                })
+                if old_percentage != new_percentage:
+                    self._rollout_stage_percentages[flag_key] = new_percentage
+                    changed_flags.append({
+                        'key': flag_key,
+                        'old_percentage': old_percentage,
+                        'new_percentage': new_percentage
+                    })
 
-                self._log(
-                    f'Rollout stage changed for {flag_key}: '
-                    f'{old_percentage}% → {new_percentage}%'
-                )
+                    self._log(
+                        f'Rollout stage changed for {flag_key}: '
+                        f'{old_percentage}% → {new_percentage}%'
+                    )
 
         if changed_flags:
             # Clear evaluation cache for changed flags
@@ -706,8 +742,17 @@ class ToggleCraftClient:
     def _log(self, message: str) -> None:
         """Log debug message if debug is enabled."""
         if self.config['debug']:
-            logger = self.config.get('logger')
-            if logger:
-                logger.debug(f'[ToggleCraft Client] {message}')
-            else:
-                print(f'[ToggleCraft Client] {message}')
+            # Sanitize message to prevent SDK key leakage
+            sanitized_message = self._sanitize_log_message(message)
+            self.logger.debug(sanitized_message)
+    
+    def _sanitize_log_message(self, message: str) -> str:
+        """Remove sensitive data like SDK keys from log messages."""
+        # Mask SDK key if it appears in message
+        if self.config['sdk_key'] in message:
+            message = message.replace(self.config['sdk_key'], '***')
+        
+        # Mask SDK key in URLs (sdk_key=xxx pattern)
+        message = re.sub(r'sdk_key=[^&\s]+', 'sdk_key=***', message)
+        
+        return message

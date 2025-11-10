@@ -33,7 +33,6 @@ setup(
         "sseclient-py>=1.8.0",
     ],
     extras_require={
-        "redis": ["redis>=5.0.0"],
         "dev": [
             "pytest>=7.4.0",
             "pytest-cov>=4.1.0",

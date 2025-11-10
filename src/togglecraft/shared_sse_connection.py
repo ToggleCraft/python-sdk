@@ -1,5 +1,6 @@
 """Shared SSE connection wrapper for ToggleCraft."""
 
+import logging
 import threading
 from typing import Any, Callable, Dict, Optional, Set
 
@@ -27,8 +28,18 @@ class SharedSSEConnection:
         self.connection: Optional[SSEConnection] = None
         self.last_payload: Optional[Dict] = None
         self.is_connecting = False
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.on_empty_callback: Optional[Callable] = None
+
+        # Initialize logger
+        if config.get('logger'):
+            self.logger = config['logger']
+        else:
+            self.logger = logging.getLogger('togglecraft.shared_sse')
+        
+        # Set log level based on debug flag
+        if config.get('debug'):
+            self.logger.setLevel(logging.DEBUG)
 
     def add_client(self, client: Any) -> None:
         """
@@ -52,14 +63,14 @@ class SharedSSEConnection:
                     try:
                         client.handle_connect()
                     except Exception as e:
-                        print(f'Error in handle_connect: {e}')
+                        self.logger.error(f'Error in handle_connect: {e}')
 
                 # Send cached flags
                 if hasattr(client, 'handle_flags_update'):
                     try:
                         client.handle_flags_update(self.last_payload)
                     except Exception as e:
-                        print(f'Error in handle_flags_update: {e}')
+                        self.logger.error(f'Error in handle_flags_update: {e}')
 
     def remove_client(self, client: Any) -> None:
         """
@@ -215,7 +226,7 @@ class SharedSSEConnection:
                 try:
                     client.handle_flags_update(payload)
                 except Exception as e:
-                    print(f'Error handling flags update in client: {e}')
+                    self.logger.error(f'Error handling flags update in client: {e}')
 
     def _handle_connect(self) -> None:
         """Handle SSE connection event."""
@@ -230,7 +241,7 @@ class SharedSSEConnection:
                 try:
                     client.handle_connect()
                 except Exception as e:
-                    print(f'Error handling connect in client: {e}')
+                    self.logger.error(f'Error handling connect in client: {e}')
 
     def _handle_disconnect(self) -> None:
         """Handle SSE disconnection event."""
@@ -245,7 +256,7 @@ class SharedSSEConnection:
                 try:
                     client.handle_disconnect()
                 except Exception as e:
-                    print(f'Error handling disconnect in client: {e}')
+                    self.logger.error(f'Error handling disconnect in client: {e}')
 
     def _handle_error(self, error: Exception) -> None:
         """
@@ -265,7 +276,7 @@ class SharedSSEConnection:
                 try:
                     client.handle_error(error)
                 except Exception as e:
-                    print(f'Error handling error in client: {e}')
+                    self.logger.error(f'Error handling error in client: {e}')
 
     def _cleanup(self) -> None:
         """Clean up resources."""
@@ -281,4 +292,4 @@ class SharedSSEConnection:
     def _log(self, message: str) -> None:
         """Log debug message if debug is enabled."""
         if self.config.get('debug', False):
-            print(f'[ToggleCraft SharedSSEConnection {self.pool_key}] {message}')
+            self.logger.debug(f'[pool:{self.pool_key}] {message}')

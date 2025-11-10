@@ -1,9 +1,13 @@
 """Connection pool manager for SSE connections."""
 
+import logging
 import threading
 from typing import Any, Dict, List, Optional
 
 from .shared_sse_connection import SharedSSEConnection
+
+# Module-level logger
+logger = logging.getLogger('togglecraft.pool')
 
 
 class ConnectionPool:
@@ -122,6 +126,12 @@ class ConnectionPool:
             enabled: Whether to enable debug logging
         """
         cls._debug = enabled
+        
+        # Set logger level
+        if enabled:
+            logger.setLevel(logging.DEBUG)
+        else:
+            logger.setLevel(logging.INFO)
 
         # Also enable debug on existing connections
         with cls._lock:
@@ -194,4 +204,4 @@ class ConnectionPool:
     def _log(cls, message: str) -> None:
         """Log debug message if debug is enabled."""
         if cls._debug:
-            print(f'[ToggleCraft ConnectionPool] {message}')
+            logger.debug(message)

@@ -83,77 +83,6 @@ class MemoryAdapter(CacheAdapter):
             return list(self._store.keys())
 
 
-class RedisAdapter(CacheAdapter):
-    """Redis cache adapter."""
-
-    def __init__(self, redis_client, prefix: str = "togglecraft_"):
-        """
-        Initialize the Redis adapter.
-
-        Args:
-            redis_client: Redis client instance (from redis-py)
-            prefix: Key prefix for all cache entries
-        """
-        self._redis = redis_client
-        self._prefix = prefix
-
-    def _make_key(self, key: str) -> str:
-        """Add prefix to key."""
-        return f"{self._prefix}{key}"
-
-    def get(self, key: str) -> Any:
-        """Get a value from cache."""
-        try:
-            value = self._redis.get(self._make_key(key))
-            if value is None:
-                return None
-            return json.loads(value)
-        except Exception:
-            return None
-
-    def set(self, key: str, value: Any) -> None:
-        """Set a value in cache."""
-        try:
-            self._redis.set(self._make_key(key), json.dumps(value))
-        except Exception:
-            pass
-
-    def delete(self, key: str) -> bool:
-        """Delete a value from cache."""
-        try:
-            result = self._redis.delete(self._make_key(key))
-            return result > 0
-        except Exception:
-            return False
-
-    def clear(self) -> None:
-        """Clear all cache entries with the prefix."""
-        try:
-            pattern = f"{self._prefix}*"
-            keys = self._redis.keys(pattern)
-            if keys:
-                self._redis.delete(*keys)
-        except Exception:
-            pass
-
-    def has(self, key: str) -> bool:
-        """Check if key exists in cache."""
-        try:
-            return bool(self._redis.exists(self._make_key(key)))
-        except Exception:
-            return False
-
-    def keys(self) -> List[str]:
-        """Get all cache keys (without prefix)."""
-        try:
-            pattern = f"{self._prefix}*"
-            keys = self._redis.keys(pattern)
-            prefix_len = len(self._prefix)
-            return [k.decode('utf-8')[prefix_len:] if isinstance(k, bytes) else k[prefix_len:] for k in keys]
-        except Exception:
-            return []
-
-
 class Cache:
     """
     Main cache class with TTL support.
@@ -161,34 +90,21 @@ class Cache:
     Provides automatic expiration and cleanup of cached entries.
     """
 
-    def __init__(
-        self,
-        adapter: str = "memory",
-        ttl: int = 300,
-        redis_client=None
-    ):
+    def __init__(self, ttl: int = 300):
         """
         Initialize the cache.
 
         Args:
-            adapter: Cache adapter type ('memory' or 'redis')
             ttl: Default TTL in seconds (default: 300 = 5 minutes)
-            redis_client: Redis client instance (required if adapter='redis')
         """
         self.default_ttl = ttl
-
-        # Initialize adapter
-        if adapter == "redis":
-            if redis_client is None:
-                raise ValueError("redis_client is required for redis adapter")
-            self.adapter: CacheAdapter = RedisAdapter(redis_client)
-        else:
-            self.adapter = MemoryAdapter()
+        self.adapter: CacheAdapter = MemoryAdapter()
 
         # Start cleanup thread
         self._should_cleanup = True
         self._cleanup_thread = threading.Thread(
             target=self._cleanup_loop,
+            name='ToggleCraft-CacheCleanup',
             daemon=True
         )
         self._cleanup_thread.start()

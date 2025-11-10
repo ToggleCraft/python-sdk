@@ -1,7 +1,9 @@
 """SSE (Server-Sent Events) connection manager for ToggleCraft."""
 
 import json
+import logging
 import random
+import re
 import threading
 import time
 from typing import Any, Callable, Dict, Optional
@@ -38,6 +40,16 @@ class SSEConnection:
 
         self.config = config
         self.callbacks = callbacks
+
+        # Initialize logger
+        if config.get('logger'):
+            self.logger = config['logger']
+        else:
+            self.logger = logging.getLogger('togglecraft.sse')
+        
+        # Set log level based on debug flag
+        if config.get('debug'):
+            self.logger.setLevel(logging.DEBUG)
 
         # Connection state
         self.connected = False
@@ -99,6 +111,7 @@ class SSEConnection:
         """Start SSE connection in background thread."""
         self._sse_thread = threading.Thread(
             target=self._connect_sse,
+            name='ToggleCraft-SSE',
             daemon=True
         )
         self._sse_thread.start()
@@ -194,19 +207,21 @@ class SSEConnection:
 
     def _handle_disconnection(self) -> None:
         """Handle disconnection and schedule reconnection."""
-        if not self.connected:
-            return
-
+        # Always clear state and handle reconnection, even if never connected
+        # This ensures reconnection works on initial connection failure
+        was_connected = self.connected
+        
+        # Always clear state
         self.connected = False
         self.connection_id = None
 
         # Stop heartbeat
         self._stop_heartbeat()
 
-        # Notify disconnection
+        # Call disconnect callback
         self._call_callback('on_disconnect')
 
-        # Schedule reconnection if needed
+        # Schedule reconnection if enabled
         if self.should_reconnect:
             self._schedule_reconnection()
 
@@ -240,6 +255,7 @@ class SSEConnection:
 
         # Schedule reconnection
         self._reconnect_timer = threading.Timer(interval, self._reconnect_attempt)
+        self._reconnect_timer.name = 'ToggleCraft-Reconnect'
         self._reconnect_timer.daemon = True
         self._reconnect_timer.start()
 
@@ -256,6 +272,7 @@ class SSEConnection:
 
         self._heartbeat_thread = threading.Thread(
             target=self._heartbeat_loop,
+            name='ToggleCraft-Heartbeat',
             daemon=True
         )
         self._heartbeat_thread.start()
@@ -349,4 +366,19 @@ class SSEConnection:
     def _log(self, message: str) -> None:
         """Log debug message if debug is enabled."""
         if self.config.get('debug', False):
-            print(f'[ToggleCraft SSE] {message}')
+            # Sanitize message to prevent SDK key leakage
+            sanitized_message = self._sanitize_log_message(message)
+            self.logger.debug(sanitized_message)
+    
+    def _sanitize_log_message(self, message: str) -> str:
+        """Remove sensitive data like SDK keys from log messages."""
+        sdk_key = self.config.get('sdk_key', '')
+        
+        # Mask SDK key if it appears in message
+        if sdk_key and sdk_key in message:
+            message = message.replace(sdk_key, '***')
+        
+        # Mask SDK key in URLs (sdk_key=xxx pattern)
+        message = re.sub(r'sdk_key=[^&\s]+', 'sdk_key=***', message)
+        
+        return message

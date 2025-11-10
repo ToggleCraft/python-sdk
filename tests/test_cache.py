@@ -63,7 +63,7 @@ class TestCache:
 
     def test_initialization(self):
         """Test cache initialization."""
-        cache = Cache(adapter='memory', ttl=60)
+        cache = Cache(ttl=60)
         assert cache.default_ttl == 60
 
     def test_set_and_get(self):
